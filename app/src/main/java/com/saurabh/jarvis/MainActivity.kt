@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             viewModel.onSpeechError("Text-to-speech is not ready yet.")
             return
         }
-        val replyLocale = if (text.any { it in '\\u0900'..'\\u097F' }) Locale("hi", "IN") else Locale("en", "IN")
+        val replyLocale = if (text.any { it.code in 0x0900..0x097F }) Locale("hi", "IN") else Locale("en", "IN")
         engine.setLanguage(replyLocale)
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply") == TextToSpeech.ERROR) {
             viewModel.onSpeechError("The reply could not be spoken.")
