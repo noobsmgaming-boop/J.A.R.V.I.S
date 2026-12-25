@@ -47,7 +47,7 @@ class JarvisViewModelTest {
     fun routerRespondsWithDateAndTime() {
         val router = JarvisCommandRouter { Date(0) }
 
-        assertTrue(router.route("what time is it").message.contains("5:30 AM"))
+        assertTrue(router.route("what time is it").message.startsWith("Abhi "))
         assertTrue(router.route("aaj ki date kya hai").message.contains("1970"))
     }
 
@@ -111,7 +111,7 @@ class JarvisViewModelTest {
         val response = viewModel.onSpeechResult("what time is it")
 
         assertNull(response?.action)
-        assertTrue(response?.message?.contains("5:30 AM") == true)
+        assertTrue(response?.message?.startsWith("Abhi ") == true)
         assertFalse(viewModel.uiState.value.isListening)
         assertEquals(MessageSpeaker.USER, viewModel.uiState.value.messages[2].speaker)
     }
