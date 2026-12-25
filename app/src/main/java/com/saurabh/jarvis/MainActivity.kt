@@ -1,9 +1,13 @@
 package com.saurabh.jarvis
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
+import android.provider.AlarmClock
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -14,11 +18,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -28,10 +36,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.ViewModelProvider
 import java.util.Locale
 
 private val Night = Color(0xFF070B16)
@@ -40,70 +56,151 @@ private val Cyan = Color(0xFF55DDF5)
 private val Blue = Color(0xFF477BFF)
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+    private lateinit var viewModel: JarvisViewModel
     private var tts: TextToSpeech? = null
     private var speech: SpeechRecognizer? = null
-    private var onText: ((String) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        viewModel = ViewModelProvider(this)[JarvisViewModel::class.java]
         tts = TextToSpeech(this, this)
-        if (SpeechRecognizer.isRecognitionAvailable(this)) speech = SpeechRecognizer.createSpeechRecognizer(this)
-        setContent { JarvisScreen(::startListening, ::speak, ::runCommand) }
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            speech = SpeechRecognizer.createSpeechRecognizer(this)
+        }
+        setContent {
+            JarvisScreen(
+                viewModel = viewModel,
+                onStartListening = ::startListening,
+                onStopListening = ::stopListening,
+                onMicrophonePermissionGranted = ::startListening,
+                onCommandResponse = ::handleCommandResponse,
+            )
+        }
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) tts?.language = Locale("hi", "IN")
+        if (status != TextToSpeech.SUCCESS) {
+            viewModel.onSpeechError("Text-to-speech could not be initialized.")
+            return
+        }
+        val languageStatus = tts?.setLanguage(Locale("hi", "IN"))
+        if (languageStatus == null || languageStatus < TextToSpeech.LANG_AVAILABLE) {
+            viewModel.onSpeechError("Hindi text-to-speech is unavailable on this device.")
+        }
     }
 
     private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
-    }
-
-    private fun startListening(callback: (String) -> Unit) {
-        onText = callback
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            callback("MIC_PERMISSION_REQUIRED")
+        val engine = tts
+        if (engine == null) {
+            viewModel.onSpeechError("Text-to-speech is not ready yet.")
             return
         }
-        val recognizer = speech ?: run { callback("Speech recognition is unavailable on this device."); return }
-        recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(results: Bundle?) {
-                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                onText?.invoke(text.ifBlank { "I couldn't hear that. Please try again." })
-            }
-            override fun onError(error: Int) { onText?.invoke("I couldn't hear that. Please try again.") }
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Hey, I'm listening")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply") == TextToSpeech.ERROR) {
+            viewModel.onSpeechError("The reply could not be spoken.")
         }
-        recognizer.startListening(intent)
     }
 
-    private fun runCommand(raw: String): String {
-        val q = raw.lowercase(Locale.ROOT)
-        return try {
-            when {
-                q.contains("youtube") -> { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://m.youtube.com"))); "Opening YouTube." }
-                q.contains("chrome") || q.contains("browser") || q.contains("इंटरनेट") -> { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com"))); "Opening your browser." }
-                q.contains("alarm") || q.contains("अलार्म") -> { startActivity(Intent("android.intent.action.SET_ALARM").putExtra("android.intent.extra.MESSAGE", "JARVIS alarm")); "Opening alarm setup. Please choose the time." }
-                q.contains("call") || q.contains("phone") || q.contains("कॉल") -> { startActivity(Intent(Intent.ACTION_DIAL)); "Opening the dialer. You can choose who to call." }
-                q.contains("message") || q.contains("sms") || q.contains("मैसेज") -> { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)); "Opening messages." }
-                q.contains("settings") || q.contains("सेटिंग") -> { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)); "Opening settings." }
-                q.contains("time") || q.contains("समय") -> "The time is " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date())
-                else -> "I heard: $raw. Connect an AI provider in a future setup to enable open-ended AI answers."
+    private fun startListening() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            viewModel.onMicrophonePermissionDenied()
+            return
+        }
+        val recognizer = speech
+        if (recognizer == null) {
+            viewModel.onSpeechError("Speech recognition is unavailable on this device.")
+            return
+        }
+        try {
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onResults(results: Bundle?) {
+                    if (!viewModel.uiState.value.isListening) return
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    handleCommandResponse(viewModel.onSpeechResult(text))
+                }
+
+                override fun onError(error: Int) {
+                    if (!viewModel.uiState.value.isListening) return
+                    val message = when (error) {
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                            "Microphone permission is required for voice input."
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                            "Speech recognition could not connect. Check your connection and try again."
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                            "I couldn't hear that. Please try again."
+                        else -> "Speech recognition failed. Please try again."
+                    }
+                    viewModel.onSpeechError(message)
+                }
+
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Hey, I'm listening")
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             }
-        } catch (_: Exception) { "I couldn't complete that action on this device." }
+            viewModel.clearError()
+            viewModel.onListeningStarted()
+            recognizer.startListening(intent)
+        } catch (_: IllegalStateException) {
+            viewModel.onSpeechError("Speech recognition is busy. Wait a moment and try again.")
+        } catch (_: SecurityException) {
+            viewModel.onMicrophonePermissionDenied()
+        }
+    }
+
+    private fun stopListening() {
+        speech?.cancel()
+        viewModel.onListeningStopped()
+    }
+
+    private fun handleCommandResponse(response: CommandResponse?) {
+        if (response == null) return
+        val action = response.action
+        if (action != null) {
+            try {
+                startActivity(intentFor(action))
+            } catch (_: ActivityNotFoundException) {
+                val message = "No compatible app is available to complete that action."
+                viewModel.onActionFailure(message)
+                speak(message)
+                return
+            } catch (_: SecurityException) {
+                val message = "Android denied that action. Check the app permissions and try again."
+                viewModel.onActionFailure(message)
+                speak(message)
+                return
+            }
+        }
+        speak(response.message)
+    }
+
+    private fun intentFor(action: DeviceAction): Intent = when (action) {
+        DeviceAction.OPEN_YOUTUBE ->
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://m.youtube.com"))
+        DeviceAction.OPEN_BROWSER ->
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com"))
+        DeviceAction.SET_ALARM ->
+            Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_MESSAGE, "JARVIS alarm")
+        DeviceAction.OPEN_DIALER ->
+            Intent(Intent.ACTION_DIAL)
+        DeviceAction.OPEN_MESSAGES ->
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING)
+        DeviceAction.OPEN_SETTINGS ->
+            Intent(Settings.ACTION_SETTINGS)
+    }
+
+    override fun onStop() {
+        if (viewModel.uiState.value.isListening) stopListening()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -114,86 +211,243 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 }
 
 @Composable
-private fun JarvisScreen(listen: ((String) -> Unit) -> Unit, speak: (String) -> Unit, command: (String) -> String) {
-    var listening by remember { mutableStateOf(false) }
-    var transcript by remember { mutableStateOf("Hello. I'm JARVIS, your personal assistant.") }
-    var input by remember { mutableStateOf("") }
-    var permissionNeeded by remember { mutableStateOf(false) }
-    val history = remember { mutableStateListOf("JARVIS  •  Systems online", "Try: open YouTube, set alarm, or what time is it?") }
+private fun JarvisScreen(
+    viewModel: JarvisViewModel,
+    onStartListening: () -> Unit,
+    onStopListening: () -> Unit,
+    onMicrophonePermissionGranted: () -> Unit,
+    onCommandResponse: (CommandResponse?) -> Unit,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
         initialValue = 0.94f, targetValue = 1.06f,
         animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Reverse), label = "pulseScale"
     )
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        permissionNeeded = !granted
-        if (granted) listen { result -> listening = false; transcript = result; history.add("YOU  •  $result"); val answer = command(result); history.add("JARVIS  •  $answer"); speak(answer) }
+        if (granted) {
+            onMicrophonePermissionGranted()
+        } else {
+            viewModel.onMicrophonePermissionDenied()
+        }
+    }
+    val handleMicClick = {
+        if (state.isListening) {
+            onStopListening()
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            onStartListening()
+        } else {
+            permission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    val submitInput = {
+        onCommandResponse(viewModel.submitInput())
     }
 
-    Column(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101D35), Night, Color(0xFF05070D))))
-            .statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
+    Box(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF101D35), Night, Color(0xFF05070D))))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
     ) {
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("J.A.R.V.I.S", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                Text("PERSONAL AI SYSTEM", color = Cyan, fontSize = 10.sp, letterSpacing = 2.sp)
-            }
-            Surface(color = Color(0x223ED9F5), shape = RoundedCornerShape(50)) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).background(Cyan, CircleShape))
-                    Spacer(Modifier.width(7.dp))
-                    Text("SYSTEM READY", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        if (landscape) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Column(
+                    Modifier.weight(0.85f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Header(state.isListening)
+                    AssistantOrb(state.isListening, pulse, 170.dp)
+                    MicrophoneButton(state.isListening, handleMicClick)
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1.15f).fillMaxHeight()) {
+                    ConversationPanel(state.messages, Modifier.weight(1f), fillHeight = true)
+                    Spacer(Modifier.height(10.dp))
+                    InputRow(state.input, viewModel::onInputChanged, submitInput)
+                    StatusMessage(state.error)
                 }
             }
+        } else {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Header(state.isListening)
+                AssistantOrb(state.isListening, pulse, 220.dp)
+                ConversationPanel(state.messages, Modifier, fillHeight = false)
+                StatusMessage(state.error)
+                Spacer(Modifier.height(12.dp))
+                InputRow(state.input, viewModel::onInputChanged, submitInput)
+                Spacer(Modifier.height(12.dp))
+                MicrophoneButton(state.isListening, handleMicClick)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Voice actions use Android's supported intents. Always-on wake word and cloud AI are not enabled.",
+                    color = Color(0xFFB7C4D8),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
         }
+    }
+}
 
-        Spacer(Modifier.height(22.dp))
-        Box(Modifier.fillMaxWidth().weight(0.9f), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(250.dp).scale(pulse).border(1.dp, Cyan.copy(alpha = 0.18f), CircleShape).padding(18.dp)
+@Composable
+private fun Header(isListening: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("J.A.R.V.I.S", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+            Text("PERSONAL AI SYSTEM", color = Cyan, fontSize = 12.sp, letterSpacing = 2.sp)
+        }
+        Surface(color = Color(0x223ED9F5), shape = RoundedCornerShape(50)) {
+            Text(
+                if (isListening) "LISTENING" else "READY",
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                color = Cyan,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantOrb(isListening: Boolean, pulse: Float, size: androidx.compose.ui.unit.Dp) {
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = size, max = size + 22.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(size).scale(pulse)
+                .border(1.dp, Cyan.copy(alpha = 0.18f), CircleShape).padding(18.dp)
                 .border(1.dp, Blue.copy(alpha = 0.28f), CircleShape).padding(18.dp)
                 .background(Brush.radialGradient(listOf(Color(0xFF174E78), Color(0xFF0C1A32), Night)), CircleShape)
-                .border(2.dp, Cyan.copy(alpha = 0.55f), CircleShape), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.GraphicEq, null, tint = Cyan, modifier = Modifier.size(54.dp))
-                    Spacer(Modifier.height(8.dp))
-                    Text(if (listening) "LISTENING" else "JARVIS", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Light, letterSpacing = 4.sp)
-                    Text(if (listening) "Speak now..." else "AT YOUR SERVICE", color = Cyan, fontSize = 9.sp, letterSpacing = 2.sp)
+                .border(2.dp, Cyan.copy(alpha = 0.55f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.GraphicEq, contentDescription = null, tint = Cyan, modifier = Modifier.size(48.dp))
+                Spacer(Modifier.height(8.dp))
+                Text(if (isListening) "LISTENING" else "JARVIS", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Light, letterSpacing = 3.sp)
+                Text(if (isListening) "Speak now..." else "AT YOUR SERVICE", color = Cyan, fontSize = 9.sp, letterSpacing = 2.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationPanel(
+    messages: List<ConversationMessage>,
+    modifier: Modifier,
+    fillHeight: Boolean,
+) {
+    val visibleMessages = messages.takeLast(8)
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(visibleMessages.lastOrNull()?.id) {
+        if (visibleMessages.isNotEmpty()) listState.animateScrollToItem(visibleMessages.lastIndex)
+    }
+    Column(modifier.fillMaxWidth()) {
+        Text("CONVERSATION", color = Cyan, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        val listModifier = if (fillHeight) Modifier.fillMaxSize() else Modifier.heightIn(min = 112.dp, max = 180.dp)
+        Surface(
+            Modifier.fillMaxWidth().then(
+                if (fillHeight) Modifier.weight(1f) else Modifier.heightIn(min = 128.dp, max = 196.dp),
+            ),
+            color = Panel.copy(alpha = 0.88f),
+            shape = RoundedCornerShape(18.dp),
+        ) {
+            LazyColumn(
+                listModifier.padding(14.dp),
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                items(visibleMessages, key = { it.id }) { message ->
+                    Text(
+                        text = "${if (message.speaker == MessageSpeaker.USER) "YOU" else "JARVIS"}  •  ${message.text}",
+                        color = if (message.speaker == MessageSpeaker.USER) Color(0xFFD4DDF0) else Color.White,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
+                    )
                 }
             }
         }
+    }
+}
 
-        Text("CONVERSATION", color = Cyan, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Surface(Modifier.fillMaxWidth().height(150.dp), color = Panel.copy(alpha = 0.88f), shape = RoundedCornerShape(18.dp)) {
-            LazyColumn(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                items(history.takeLast(8)) { line -> Text(line, color = if (line.startsWith("YOU")) Color(0xFFB8C7E2) else Color.White, fontSize = 13.sp) }
-            }
+@Composable
+private fun InputRow(
+    input: String,
+    onInputChanged: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = input,
+            onValueChange = onInputChanged,
+            modifier = Modifier.weight(1f),
+            label = { Text("Message JARVIS") },
+            placeholder = { Text("Enter a command") },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { onSubmit() }),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = Cyan,
+                unfocusedBorderColor = Color(0xFF52617A),
+            ),
+        )
+        Spacer(Modifier.width(8.dp))
+        IconButton(
+            onClick = onSubmit,
+            enabled = input.isNotBlank(),
+            modifier = Modifier.size(56.dp),
+        ) {
+            Icon(Icons.Default.Send, contentDescription = "Send command", tint = Cyan)
         }
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
-                placeholder = { Text("Ask JARVIS anything...", color = Color.Gray) }, singleLine = true,
-                shape = RoundedCornerShape(16.dp), colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                    focusedBorderColor = Cyan, unfocusedBorderColor = Color(0xFF34445F)
-                ))
-            Spacer(Modifier.width(8.dp))
-            IconButton(onClick = {
-                if (input.isNotBlank()) { history.add("YOU  •  $input"); val a = command(input); history.add("JARVIS  •  $a"); speak(a); input = "" }
-            }) { Icon(Icons.Default.Send, "Send", tint = Cyan) }
-        }
-        Spacer(Modifier.height(12.dp))
-        Button(onClick = {
-            if (permissionNeeded || true) permission.launch(Manifest.permission.RECORD_AUDIO)
-            listening = true
-        }, modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Blue)) {
-            Icon(Icons.Default.Mic, null)
-            Spacer(Modifier.width(10.dp))
-            Text(if (listening) "LISTENING..." else "TALK TO JARVIS", fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-        }
-        Spacer(Modifier.height(10.dp))
-        Text("Voice actions use Android's supported intents. Always-on wake word and cloud AI setup are not enabled yet.", color = Color(0xFF7F91AD), fontSize = 10.sp)
-        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun MicrophoneButton(isListening: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = if (isListening) Color(0xFF9B3543) else Blue),
+    ) {
+        Icon(
+            if (isListening) Icons.Default.Stop else Icons.Default.Mic,
+            contentDescription = null,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            if (isListening) "STOP LISTENING" else "TALK TO JARVIS",
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.5.sp,
+        )
+    }
+}
+
+@Composable
+private fun StatusMessage(message: String?) {
+    if (message != null) {
+        Text(
+            message,
+            Modifier.fillMaxWidth().padding(top = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            color = Color(0xFFFFB4AB),
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
     }
 }
