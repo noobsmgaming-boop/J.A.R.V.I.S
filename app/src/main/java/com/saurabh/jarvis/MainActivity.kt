@@ -96,6 +96,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             viewModel.onSpeechError("Text-to-speech is not ready yet.")
             return
         }
+        val replyLocale = if (text.any { it in '\\u0900'..'\\u097F' }) Locale("hi", "IN") else Locale("en", "IN")
+        engine.setLanguage(replyLocale)
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply") == TextToSpeech.ERROR) {
             viewModel.onSpeechError("The reply could not be spoken.")
         }
@@ -143,8 +145,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             })
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED, true)
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Hey, I'm listening")
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             }
