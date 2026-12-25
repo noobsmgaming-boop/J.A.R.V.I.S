@@ -22,7 +22,7 @@ class JarvisViewModelTest {
     }
 
     @Test
-    fun routerRecognizesExistingHindiCommands() {
+    fun routerRecognizesHindiDeviceCommands() {
         val router = JarvisCommandRouter()
 
         assertEquals(DeviceAction.OPEN_BROWSER, router.route("इंटरनेट खोलो").action)
@@ -33,14 +33,30 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun routerRespondsToGreetingsAndBasicConversation() {
+        val router = JarvisCommandRouter()
+
+        assertTrue(router.route("Hey Jarvis").message.contains("Hello"))
+        assertTrue(router.route("tum kaun ho").message.contains("personal Android assistant"))
+        assertTrue(router.route("kaise ho").message.contains("ready"))
+        assertTrue(router.route("thank you").message.contains("welcome"))
+        assertTrue(router.route("help").message.contains("YouTube"))
+    }
+
+    @Test
+    fun routerRespondsWithDateAndTime() {
+        val router = JarvisCommandRouter { Date(0) }
+
+        assertTrue(router.route("what time is it").message.contains("5:30 AM"))
+        assertTrue(router.route("aaj ki date kya hai").message.contains("1970"))
+    }
+
+    @Test
     fun unknownInputIsReportedWithoutPretendingToUseAi() {
         val response = JarvisCommandRouter().route("tell me a story")
 
         assertNull(response.action)
-        assertEquals(
-            "I heard: tell me a story. I don't have a matching built-in command for that.",
-            response.message,
-        )
+        assertTrue(response.message.contains("built-in capability"))
     }
 
     @Test
@@ -53,7 +69,7 @@ class JarvisViewModelTest {
         assertEquals(DeviceAction.OPEN_YOUTUBE, response?.action)
         assertEquals("", viewModel.uiState.value.input)
         assertEquals("open YouTube", viewModel.uiState.value.messages.last { it.speaker == MessageSpeaker.USER }.text)
-        assertEquals("Opening YouTube.", viewModel.uiState.value.messages.last().text)
+        assertEquals("YouTube khol raha hoon.", viewModel.uiState.value.messages.last().text)
     }
 
     @Test
@@ -95,7 +111,7 @@ class JarvisViewModelTest {
         val response = viewModel.onSpeechResult("what time is it")
 
         assertNull(response?.action)
-        assertTrue(response?.message?.startsWith("The time is ") == true)
+        assertTrue(response?.message?.contains("5:30 AM") == true)
         assertFalse(viewModel.uiState.value.isListening)
         assertEquals(MessageSpeaker.USER, viewModel.uiState.value.messages[2].speaker)
     }
