@@ -207,7 +207,7 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
         network.execute {
             val audio = runCatching { requestAiSpeech(text) }.getOrNull()
             handler.post {
-                if (audio != null && audio.isNotEmpty() && playRemoteVoice(audio, after)) return@post
+                if (audio != null && audio.isNotEmpty() && playRemoteVoice(audio, text, after)) return@post
                 speakOnDevice(text, after)
             }
         }
@@ -234,7 +234,7 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun playRemoteVoice(audio: ByteArray, after: (() -> Unit)?): Boolean {
+    private fun playRemoteVoice(audio: ByteArray, fallbackText: String, after: (() -> Unit)?): Boolean {
         val file = File(cacheDir, "jarvis-background-${System.currentTimeMillis()}.mp3")
         val player = MediaPlayer()
         return try {
@@ -253,7 +253,7 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
                 failedPlayer.release()
                 if (voicePlayer === failedPlayer) voicePlayer = null
                 file.delete()
-                speakOnDevice(text = "", after = after)
+                speakOnDevice(fallbackText, after)
                 true
             }
             player.prepareAsync()
