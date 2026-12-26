@@ -211,7 +211,7 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
             if (after != null) {
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = Unit
-                    override fun onDone(utteranceId: String?) { handler.post(after) }
+                    override fun onDone(utteranceId: String?) { handler.post { after.invoke() } }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) { handler.post(after) }
                 })
