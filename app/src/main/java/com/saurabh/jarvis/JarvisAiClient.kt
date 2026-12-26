@@ -53,4 +53,31 @@ class JarvisAiClient {
             connection.disconnect()
         }
     }
+    suspend fun speech(text: String): ByteArray = withContext(Dispatchers.IO) {
+        val baseUrl = BuildConfig.JARVIS_API_BASE_URL.trim().trimEnd('/')
+        require(baseUrl.startsWith("https://")) {
+            "JARVIS AI backend is not configured. Deploy the Python backend with HTTPS first."
+        }
+        val payload = JSONObject().put("text", text)
+        val connection = (URL("$baseUrl/v1/speech").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 60_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val body = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val detail = runCatching { JSONObject(body).optString("detail") }.getOrNull()
+                throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "JARVIS voice request failed (HTTP $status).")
+            }
+            connection.inputStream.use { it.readBytes() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
 }
