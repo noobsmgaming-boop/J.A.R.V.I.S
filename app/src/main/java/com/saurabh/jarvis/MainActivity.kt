@@ -102,6 +102,72 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun enableWakeWord() {
+        val permissions = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissions += Manifest.permission.POST_NOTIFICATIONS
+        }
+        val missing = permissions.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            startWakeWordService()
+        } else {
+            wakePermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun startWakeWordService() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            viewModel.onMicrophonePermissionDenied()
+            return
+        }
+        val intent = Intent(this, JarvisWakeWordService::class.java)
+        try {
+            ContextCompat.startForegroundService(this, intent)
+        } catch (_: Exception) {
+            viewModel.onSpeechError("Background listening could not start. Open JARVIS and try again.")
+        }
+    }
+
+    private fun restoreChatHistory() {
+        val saved = getSharedPreferences("jarvis_chat", MODE_PRIVATE).getString("messages", null) ?: return
+        runCatching {
+            val array = JSONArray(saved)
+            val messages = buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.getJSONObject(index)
+                    val speaker = runCatching {
+                        MessageSpeaker.valueOf(item.optString("speaker"))
+                    }.getOrNull() ?: continue
+                    add(
+                        ConversationMessage(
+                            id = item.optLong("id", index.toLong()),
+                            speaker = speaker,
+                            text = item.optString("text"),
+                        )
+                    )
+                }
+            }
+            viewModel.restoreMessages(messages)
+        }
+    }
+
+    private fun persistChatHistory(messages: List<ConversationMessage>) {
+        val array = JSONArray()
+        messages.takeLast(100).forEach { message ->
+            array.put(JSONObject().apply {
+                put("id", message.id)
+                put("speaker", message.speaker.name)
+                put("text", message.text)
+            })
+        }
+        getSharedPreferences("jarvis_chat", MODE_PRIVATE)
+            .edit()
+            .putString("messages", array.toString())
+            .apply()
+    }
+
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             viewModel.onSpeechError("Text-to-speech could not be initialized.")
@@ -118,7 +184,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun speak(text: String) {
         lifecycleScope.launch {
             val audio = runCatching { JarvisAiClient().speech(text) }.getOrNull()
-            if (!audio.isNullOrEmpty() && playRemoteVoice(audio, text)) return@launch
+            if (audio != null && audio.isNotEmpty() && playRemoteVoice(audio, text)) return@launch
             speakOnDevice(text)
         }
     }
