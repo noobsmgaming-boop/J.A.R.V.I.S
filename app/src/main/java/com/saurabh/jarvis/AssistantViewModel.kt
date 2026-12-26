@@ -61,7 +61,7 @@ class JarvisCommandRouter(
             normalized.isEmpty() ->
                 CommandResponse("Kuch boliye, main sun raha hoon.")
 
-            containsAny(normalized, "hello", "hi jarvis", "hey jarvis", "hello jarvis", "namaste", "नमस्ते", "नमस्कार", "हेलो") ->
+            containsAny(normalized, "hello", "helo", "helllo", "hallo", "hlo", "hii", "hiii", "hai", "hey", "hi", "hi jarvis", "hey jarvis", "hello jarvis", "namaste", "नमस्ते", "नमस्कार", "हेलो", "हलो") ->
                 CommandResponse("Hello! Main JARVIS hoon. Bataiye, main aapki kya madad kar sakta hoon?")
 
             containsAny(normalized, "how are you", "kaise ho", "कैसे हो", "कैसा है") ->
