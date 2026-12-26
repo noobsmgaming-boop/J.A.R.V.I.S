@@ -174,6 +174,16 @@ class JarvisViewModel(
         }
     }
 
+    fun appendAiReply(reply: String) {
+        val message = newMessage(MessageSpeaker.ASSISTANT, reply)
+        mutableUiState.update { it.copy(messages = it.messages + message, error = null) }
+    }
+
+    fun onAiRequestFailed(message: String) {
+        val assistantMessage = newMessage(MessageSpeaker.ASSISTANT, message)
+        mutableUiState.update { it.copy(messages = it.messages + assistantMessage, error = message) }
+    }
+
     fun clearError() {
         mutableUiState.update { it.copy(error = null) }
     }
