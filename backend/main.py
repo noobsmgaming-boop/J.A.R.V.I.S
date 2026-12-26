@@ -1,7 +1,7 @@
 import os
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from openai import OpenAI
 from pydantic import BaseModel, Field
@@ -26,9 +26,33 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
 
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "jarvis-ai-backend"}
+
+@app.post("/v1/speech")
+def speech(request: SpeechRequest):
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=503, detail="AI service is not configured. Add OPENAI_API_KEY to the server environment.")
+    try:
+        client = OpenAI(api_key=api_key)
+        audio = client.audio.speech.create(
+            model=os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts"),
+            voice=os.getenv("OPENAI_TTS_VOICE", "onyx"),
+            input=request.text,
+            instructions=(
+                "Speak as an original cinematic AI assistant: calm, confident, warm, "
+                "clear diction, measured pace, and a naturally deep masculine-sounding tone. "
+                "Do not imitate any actor or existing fictional character."
+            ),
+        )
+        return Response(content=audio.content, media_type="audio/mpeg")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="The voice service could not generate audio.") from exc
 
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(request: ChatRequest):
