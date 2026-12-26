@@ -481,12 +481,38 @@ private fun ConversationPanel(
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 items(visibleMessages, key = { it.id }) { message ->
-                    Text(
-                        text = "${if (message.speaker == MessageSpeaker.USER) "YOU" else "JARVIS"}  •  ${message.text}",
-                        color = if (message.speaker == MessageSpeaker.USER) Color(0xFFD4DDF0) else Color.White,
-                        fontSize = 14.sp,
-                        lineHeight = 19.sp,
-                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (message.speaker == MessageSpeaker.USER) Arrangement.End else Arrangement.Start,
+                    ) {
+                        Surface(
+                            modifier = Modifier.widthIn(max = 300.dp),
+                            color = if (message.speaker == MessageSpeaker.USER) Color(0xFF244B83) else Color(0xFF1B2940),
+                            shape = RoundedCornerShape(
+                                topStart = 16.dp,
+                                topEnd = 16.dp,
+                                bottomStart = if (message.speaker == MessageSpeaker.USER) 16.dp else 4.dp,
+                                bottomEnd = if (message.speaker == MessageSpeaker.USER) 4.dp else 16.dp,
+                            ),
+                        ) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text(
+                                    if (message.speaker == MessageSpeaker.USER) "YOU" else "JARVIS",
+                                    color = if (message.speaker == MessageSpeaker.USER) Color(0xFFB8D5FF) else Cyan,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = message.text,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
