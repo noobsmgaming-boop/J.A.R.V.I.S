@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.media.MediaPlayer
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -21,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -40,6 +42,7 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
     private var listening = false
     private var stopped = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private var voicePlayer: MediaPlayer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -201,24 +204,87 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String, after: (() -> Unit)? = null) {
-        handler.post {
-            val engine = tts
-            if (!ttsReady || engine == null) {
-                after?.invoke()
-                return@post
+        network.execute {
+            val audio = runCatching { requestAiSpeech(text) }.getOrNull()
+            handler.post {
+                if (audio != null && audio.isNotEmpty() && playRemoteVoice(audio, after)) return@post
+                speakOnDevice(text, after)
             }
-            val isHindi = text.any { it.code in 0x0900..0x097F }
-            engine.setLanguage(if (isHindi) Locale("hi", "IN") else Locale("en", "IN"))
-            if (after != null) {
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
-                    override fun onDone(utteranceId: String?) { handler.post { after.invoke() } }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { handler.post(after) }
-                })
-            }
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_bg_" + System.currentTimeMillis())
         }
+    }
+
+    private fun requestAiSpeech(text: String): ByteArray {
+        val baseUrl = BuildConfig.JARVIS_API_BASE_URL.trim().trimEnd('/')
+        check(baseUrl.startsWith("https://")) { "Backend URL is not configured" }
+        val connection = (URL("$baseUrl/v1/speech").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 60000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use {
+                it.write(JSONObject().put("text", text).toString().toByteArray(Charsets.UTF_8))
+            }
+            check(connection.responseCode in 200..299) { "Voice service unavailable" }
+            return connection.inputStream.use { it.readBytes() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun playRemoteVoice(audio: ByteArray, after: (() -> Unit)?): Boolean {
+        val file = File(cacheDir, "jarvis-background-${System.currentTimeMillis()}.mp3")
+        val player = MediaPlayer()
+        return try {
+            file.writeBytes(audio)
+            voicePlayer?.release()
+            voicePlayer = player
+            player.setDataSource(file.absolutePath)
+            player.setOnPreparedListener { it.start() }
+            player.setOnCompletionListener {
+                it.release()
+                if (voicePlayer === it) voicePlayer = null
+                file.delete()
+                after?.let { callback -> handler.post { callback.invoke() } }
+            }
+            player.setOnErrorListener { failedPlayer, _, _ ->
+                failedPlayer.release()
+                if (voicePlayer === failedPlayer) voicePlayer = null
+                file.delete()
+                speakOnDevice(text = "", after = after)
+                true
+            }
+            player.prepareAsync()
+            true
+        } catch (_: Exception) {
+            runCatching { player.release() }
+            file.delete()
+            false
+        }
+    }
+
+    private fun speakOnDevice(text: String, after: (() -> Unit)? = null) {
+        val engine = tts
+        if (!ttsReady || engine == null) {
+            after?.invoke()
+            return
+        }
+        val spokenText = text.ifBlank { "Sir, voice service abhi available nahi hai." }
+        val isHindi = spokenText.any { it.code in 0x0900..0x097F }
+        engine.setLanguage(if (isHindi) Locale("hi", "IN") else Locale("en", "IN"))
+        engine.setPitch(0.86f)
+        engine.setSpeechRate(0.94f)
+        if (after != null) {
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) { handler.post { after.invoke() } }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { handler.post { after.invoke() } }
+            })
+        }
+        engine.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply_" + System.currentTimeMillis())
     }
 
     private fun createNotificationChannel() {
@@ -256,6 +322,8 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
+        voicePlayer?.release()
+        voicePlayer = null
         tts?.stop()
         tts?.shutdown()
         tts = null
