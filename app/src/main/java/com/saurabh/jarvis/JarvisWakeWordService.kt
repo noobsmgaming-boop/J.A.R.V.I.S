@@ -38,6 +38,7 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
     private var ttsReady = false
     private var waitingForCommand = false
     private var listening = false
+    private var stopped = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
@@ -141,7 +142,7 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun startRecognition() {
-        if (listening || isDestroyed) return
+        if (listening || stopped) return
         val speech = recognizer ?: return
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -250,6 +251,7 @@ class JarvisWakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        stopped = true
         handler.removeCallbacksAndMessages(null)
         recognizer?.cancel()
         recognizer?.destroy()
