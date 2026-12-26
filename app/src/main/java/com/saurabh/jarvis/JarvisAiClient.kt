@@ -18,7 +18,7 @@ class JarvisAiClient {
         val payload = JSONObject().apply {
             put("language", "auto")
             put("messages", JSONArray().apply {
-                messages.asSequence()
+                messages
                     .filterNot { it.speaker == MessageSpeaker.ASSISTANT && it.text.contains("built-in capability") }
                     .takeLast(20)
                     .forEach { message ->
