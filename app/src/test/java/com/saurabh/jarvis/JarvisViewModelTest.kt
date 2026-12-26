@@ -44,6 +44,15 @@ class JarvisViewModelTest {
     }
 
     @Test
+    @Test
+    fun routerRecognizesCommonGreetingTyposAndAliases() {
+        val router = JarvisCommandRouter()
+
+        listOf("helo", "hii", "hiii", "hlo", "hai", "hey", " HELLO ").forEach { greeting ->
+            assertTrue("Should recognize: $greeting", router.route(greeting).message.contains("Main JARVIS hoon"))
+        }
+    }
+
     fun routerRespondsWithDateAndTime() {
         val router = JarvisCommandRouter { Date(0) }
 
