@@ -51,8 +51,10 @@ class JarvisCommandRouter(
     private val currentTime: () -> Date = { Date() },
 ) {
     fun route(raw: String): CommandResponse {
-        val query = raw.trim().lowercase(Locale.ROOT)
-        val normalized = query.replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+        // Keep Unicode letters intact so Hindi commands match consistently.
+        val normalized = raw.trim().lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+            .trim()
             .replace(Regex("\\s+"), " ").trim()
 
         return when {
