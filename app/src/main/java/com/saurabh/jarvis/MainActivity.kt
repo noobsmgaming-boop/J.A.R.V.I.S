@@ -183,6 +183,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun handleCommandResponse(response: CommandResponse?) {
         if (response == null) return
+        if (response.message.contains("built-in capability")) {
+            requestAiReply()
+            return
+        }
         val action = response.action
         if (action != null) {
             try {
