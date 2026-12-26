@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private val Night = Color(0xFF070B16)
@@ -162,6 +164,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun stopListening() {
         speech?.cancel()
         viewModel.onListeningStopped()
+    }
+
+    private fun requestAiReply() {
+        val conversation = viewModel.uiState.value.messages
+        lifecycleScope.launch {
+            try {
+                val reply = JarvisAiClient().reply(conversation)
+                viewModel.appendAiReply(reply)
+                speak(reply)
+            } catch (error: Exception) {
+                val message = error.message ?: "JARVIS AI could not connect. Please try again."
+                viewModel.onAiRequestFailed(message)
+                speak("AI service abhi connect nahi hai. Backend setup check kijiye.")
+            }
+        }
     }
 
     private fun handleCommandResponse(response: CommandResponse?) {
