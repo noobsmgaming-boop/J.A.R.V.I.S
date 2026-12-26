@@ -9,7 +9,9 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        val jarvisApiBaseUrl = providers.gradleProperty("JARVIS_API_BASE_URL").orElse("").get()
+        val jarvisApiBaseUrl = providers.gradleProperty("JARVIS_API_BASE_URL")
+            .orElse(providers.environmentVariable("JARVIS_API_BASE_URL"))
+            .orElse("").get()
         buildConfigField("String", "JARVIS_API_BASE_URL", "\"$jarvisApiBaseUrl\"")
         applicationId = "com.saurabh.jarvis"
         minSdk = 26
