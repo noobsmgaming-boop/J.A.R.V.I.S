@@ -121,6 +121,13 @@ class JarvisViewModel(
 
     private var nextMessageId = 2L
 
+    fun restoreMessages(restored: List<ConversationMessage>) {
+        if (restored.isEmpty()) return
+        val safeMessages = restored.takeLast(100)
+        mutableUiState.update { it.copy(messages = safeMessages) }
+        nextMessageId = (safeMessages.maxOfOrNull { it.id } ?: 1L) + 1L
+    }
+
     fun onInputChanged(input: String) {
         mutableUiState.update { it.copy(input = input, error = null) }
     }
