@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Build
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -63,6 +64,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var speech: SpeechRecognizer? = null
 
+    private val wakePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { permissions ->
+        if (permissions[Manifest.permission.RECORD_AUDIO] == true) {
+            startWakeWordService()
+        } else {
+            viewModel.onMicrophonePermissionDenied()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         viewModel = ViewModelProvider(this)[JarvisViewModel::class.java]
@@ -77,6 +88,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onStopListening = ::stopListening,
                 onMicrophonePermissionGranted = ::startListening,
                 onCommandResponse = ::handleCommandResponse,
+                onEnableWakeWord = ::enableWakeWord,
             )
         }
     }
@@ -86,6 +98,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             viewModel.onSpeechError("Text-to-speech could not be initialized.")
             return
         }
+        tts?.setPitch(0.86f)
+        tts?.setSpeechRate(0.94f)
         val languageStatus = tts?.setLanguage(Locale("hi", "IN"))
         if (languageStatus == null || languageStatus < TextToSpeech.LANG_AVAILABLE) {
             viewModel.onSpeechError("Hindi text-to-speech is unavailable on this device.")
@@ -102,6 +116,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         engine.setLanguage(replyLocale)
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply") == TextToSpeech.ERROR) {
             viewModel.onSpeechError("The reply could not be spoken.")
+        }
+    }
+
+    private fun enableWakeWord() {
+        val missing = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            missing += Manifest.permission.RECORD_AUDIO
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            missing += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (missing.isNotEmpty()) {
+            wakePermissionLauncher.launch(missing.toTypedArray())
+        } else {
+            startWakeWordService()
+        }
+    }
+
+    private fun startWakeWordService() {
+        try {
+            val serviceIntent = Intent(this, JarvisWakeWordService::class.java)
+            ContextCompat.startForegroundService(this, serviceIntent)
+            speak("Background listening shuru kar raha hoon. Ab aap Jarvis bol sakte hain.")
+        } catch (_: Exception) {
+            viewModel.onSpeechError("Background listening start nahi ho payi. Microphone permission aur battery restrictions check kijiye.")
         }
     }
 
@@ -240,6 +281,7 @@ private fun JarvisScreen(
     onStopListening: () -> Unit,
     onMicrophonePermissionGranted: () -> Unit,
     onCommandResponse: (CommandResponse?) -> Unit,
+    onEnableWakeWord: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -284,6 +326,12 @@ private fun JarvisScreen(
                     Header(state.isListening)
                     AssistantOrb(state.isListening, pulse, 170.dp)
                     MicrophoneButton(state.isListening, handleMicClick)
+                    Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onEnableWakeWord, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("ENABLE BACKGROUND WAKE WORD")
+                }
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1.15f).fillMaxHeight()) {
@@ -307,8 +355,14 @@ private fun JarvisScreen(
                 Spacer(Modifier.height(12.dp))
                 MicrophoneButton(state.isListening, handleMicClick)
                 Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onEnableWakeWord, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("ENABLE BACKGROUND WAKE WORD")
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "Voice actions use Android's supported intents. Always-on wake word and cloud AI are not enabled.",
+                    "Wake word runs as an opt-in foreground service. Battery use may increase; stop it from its notification.",
                     color = Color(0xFFB7C4D8),
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
