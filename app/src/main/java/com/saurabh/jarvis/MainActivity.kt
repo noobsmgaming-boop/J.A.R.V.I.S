@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Build
+import android.media.MediaPlayer
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -53,6 +54,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -65,6 +67,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private lateinit var viewModel: JarvisViewModel
     private var tts: TextToSpeech? = null
     private var speech: SpeechRecognizer? = null
+    private var voicePlayer: MediaPlayer? = null
 
     private val wakePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -113,6 +116,44 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String) {
+        lifecycleScope.launch {
+            val audio = runCatching { JarvisAiClient().speech(text) }.getOrNull()
+            if (!audio.isNullOrEmpty() && playRemoteVoice(audio, text)) return@launch
+            speakOnDevice(text)
+        }
+    }
+
+    private fun playRemoteVoice(audio: ByteArray, fallbackText: String): Boolean {
+        val file = File(cacheDir, "jarvis-voice-${System.currentTimeMillis()}.mp3")
+        val player = MediaPlayer()
+        return try {
+            file.writeBytes(audio)
+            voicePlayer?.release()
+            voicePlayer = player
+            player.setDataSource(file.absolutePath)
+            player.setOnPreparedListener { it.start() }
+            player.setOnCompletionListener {
+                it.release()
+                if (voicePlayer === it) voicePlayer = null
+                file.delete()
+            }
+            player.setOnErrorListener { failedPlayer, _, _ ->
+                failedPlayer.release()
+                if (voicePlayer === failedPlayer) voicePlayer = null
+                file.delete()
+                speakOnDevice(fallbackText)
+                true
+            }
+            player.prepareAsync()
+            true
+        } catch (_: Exception) {
+            runCatching { player.release() }
+            file.delete()
+            false
+        }
+    }
+
+    private fun speakOnDevice(text: String) {
         val engine = tts
         if (engine == null) {
             viewModel.onSpeechError("Text-to-speech is not ready yet.")
@@ -120,63 +161,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
         val replyLocale = if (text.any { it.code in 0x0900..0x097F }) Locale("hi", "IN") else Locale("en", "IN")
         engine.setLanguage(replyLocale)
+        engine.setPitch(0.86f)
+        engine.setSpeechRate(0.94f)
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply") == TextToSpeech.ERROR) {
             viewModel.onSpeechError("The reply could not be spoken.")
-        }
-    }
-
-    private fun restoreChatHistory() {
-        val raw = getSharedPreferences("jarvis_chat", MODE_PRIVATE).getString("messages", null) ?: return
-        val restored = runCatching {
-            val array = JSONArray(raw)
-            (0 until array.length()).mapNotNull { index ->
-                val item = array.optJSONObject(index) ?: return@mapNotNull null
-                val speaker = runCatching { MessageSpeaker.valueOf(item.optString("speaker")) }.getOrNull()
-                    ?: return@mapNotNull null
-                ConversationMessage(item.optLong("id"), speaker, item.optString("text"))
-            }
-        }.getOrDefault(emptyList())
-        viewModel.restoreMessages(restored)
-    }
-
-    private fun persistChatHistory(messages: List<ConversationMessage>) {
-        val array = JSONArray()
-        messages.takeLast(100).forEach { message ->
-            array.put(JSONObject().apply {
-                put("id", message.id)
-                put("speaker", message.speaker.name)
-                put("text", message.text)
-            })
-        }
-        getSharedPreferences("jarvis_chat", MODE_PRIVATE).edit()
-            .putString("messages", array.toString())
-            .apply()
-    }
-
-    private fun enableWakeWord() {
-        val missing = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            missing += Manifest.permission.RECORD_AUDIO
-        }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            missing += Manifest.permission.POST_NOTIFICATIONS
-        }
-        if (missing.isNotEmpty()) {
-            wakePermissionLauncher.launch(missing.toTypedArray())
-        } else {
-            startWakeWordService()
-        }
-    }
-
-    private fun startWakeWordService() {
-        try {
-            val serviceIntent = Intent(this, JarvisWakeWordService::class.java)
-            ContextCompat.startForegroundService(this, serviceIntent)
-            speak("Background listening shuru kar raha hoon. Ab aap Jarvis bol sakte hain.")
-        } catch (_: Exception) {
-            viewModel.onSpeechError("Background listening start nahi ho payi. Microphone permission aur battery restrictions check kijiye.")
         }
     }
 
@@ -303,6 +291,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         speech?.destroy()
+        voicePlayer?.release()
+        voicePlayer = null
         tts?.shutdown()
         super.onDestroy()
     }
