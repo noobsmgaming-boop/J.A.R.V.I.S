@@ -44,7 +44,6 @@ class JarvisViewModelTest {
     }
 
     @Test
-    @Test
     fun routerRecognizesCommonGreetingTyposAndAliases() {
         val router = JarvisCommandRouter()
 
@@ -53,6 +52,7 @@ class JarvisViewModelTest {
         }
     }
 
+    @Test
     fun routerRespondsWithDateAndTime() {
         val router = JarvisCommandRouter { Date(0) }
 
