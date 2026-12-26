@@ -53,6 +53,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Night = Color(0xFF070B16)
 private val Panel = Color(0xFF111A2B)
@@ -77,6 +79,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         viewModel = ViewModelProvider(this)[JarvisViewModel::class.java]
+        restoreChatHistory()
+        lifecycleScope.launch {
+            viewModel.uiState.collect { state -> persistChatHistory(state.messages) }
+        }
         tts = TextToSpeech(this, this)
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
             speech = SpeechRecognizer.createSpeechRecognizer(this)
@@ -117,6 +123,34 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply") == TextToSpeech.ERROR) {
             viewModel.onSpeechError("The reply could not be spoken.")
         }
+    }
+
+    private fun restoreChatHistory() {
+        val raw = getSharedPreferences("jarvis_chat", MODE_PRIVATE).getString("messages", null) ?: return
+        val restored = runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val speaker = runCatching { MessageSpeaker.valueOf(item.optString("speaker")) }.getOrNull()
+                    ?: return@mapNotNull null
+                ConversationMessage(item.optLong("id"), speaker, item.optString("text"))
+            }
+        }.getOrDefault(emptyList())
+        viewModel.restoreMessages(restored)
+    }
+
+    private fun persistChatHistory(messages: List<ConversationMessage>) {
+        val array = JSONArray()
+        messages.takeLast(100).forEach { message ->
+            array.put(JSONObject().apply {
+                put("id", message.id)
+                put("speaker", message.speaker.name)
+                put("text", message.text)
+            })
+        }
+        getSharedPreferences("jarvis_chat", MODE_PRIVATE).edit()
+            .putString("messages", array.toString())
+            .apply()
     }
 
     private fun enableWakeWord() {
@@ -347,8 +381,8 @@ private fun JarvisScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Header(state.isListening)
-                AssistantOrb(state.isListening, pulse, 220.dp)
-                ConversationPanel(state.messages, Modifier, fillHeight = false)
+                AssistantOrb(state.isListening, pulse, 145.dp)
+                ConversationPanel(state.messages, Modifier.weight(1f), fillHeight = true)
                 StatusMessage(state.error)
                 Spacer(Modifier.height(12.dp))
                 InputRow(state.input, viewModel::onInputChanged, submitInput)
@@ -425,12 +459,12 @@ private fun ConversationPanel(
     modifier: Modifier,
     fillHeight: Boolean,
 ) {
-    val visibleMessages = messages.takeLast(8)
+    val visibleMessages = messages
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(visibleMessages.lastOrNull()?.id) {
         if (visibleMessages.isNotEmpty()) listState.animateScrollToItem(visibleMessages.lastIndex)
     }
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth().then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)) {
         Text("CONVERSATION", color = Cyan, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         val listModifier = if (fillHeight) Modifier.fillMaxSize() else Modifier.heightIn(min = 112.dp, max = 180.dp)
