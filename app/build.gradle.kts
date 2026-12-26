@@ -9,6 +9,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        val jarvisApiBaseUrl = providers.gradleProperty("JARVIS_API_BASE_URL").orElse("").get()
+        buildConfigField("String", "JARVIS_API_BASE_URL", "\"$jarvisApiBaseUrl\"")
         applicationId = "com.saurabh.jarvis"
         minSdk = 26
         targetSdk = 35
@@ -16,7 +18,10 @@ android {
         versionName = "1.0.0"
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
